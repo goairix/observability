@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"go.opentelemetry.io/otel/attribute"
 	otellog "go.opentelemetry.io/otel/log"
 	lognoop "go.opentelemetry.io/otel/log/noop"
 	metricnoop "go.opentelemetry.io/otel/metric/noop"
@@ -93,6 +94,32 @@ func TestOmittedSignals(t *testing.T) {
 	span.End()
 	if err := r.Shutdown(t.Context()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestServiceInheritsDefaultResource(t *testing.T) {
+	defaults := resource.Default().Set()
+	for _, service := range []Service{{}, {Name: "order"}, {Name: "order", Version: "2", Environment: "staging"}} {
+		s := &testSignal{kind: KindTrace}
+		r, err := New(t.Context(), service, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for key, override := range map[attribute.Key]string{
+			"service.name": service.Name, "service.version": service.Version, "env": service.Environment,
+		} {
+			want, present := defaults.Value(key)
+			if override != "" {
+				want, present = attribute.StringValue(override), true
+			}
+			got, ok := s.resource.Set().Value(key)
+			if ok != present || got.AsString() != want.AsString() {
+				t.Errorf("Service %+v: %s = %q (present %t), want %q (present %t)", service, key, got.AsString(), ok, want.AsString(), present)
+			}
+		}
+		if err := r.Shutdown(t.Context()); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

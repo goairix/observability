@@ -2,6 +2,7 @@ package observability_test
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/x509"
 	"encoding/pem"
@@ -32,15 +33,27 @@ import (
 )
 
 type request struct {
-	path string
-	body []byte
+	path     string
+	body     []byte
+	encoding string
 }
 
 func receiver(t *testing.T, tls bool) (*httptest.Server, <-chan request) {
 	t.Helper()
 	requests := make(chan request, 32)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, err := io.ReadAll(r.Body)
+		var payload io.Reader = r.Body
+		if r.Header.Get("Content-Encoding") == "gzip" {
+			zipped, err := gzip.NewReader(r.Body)
+			if err != nil {
+				t.Errorf("opening gzip payload: %v", err)
+				http.Error(w, "invalid gzip", http.StatusBadRequest)
+				return
+			}
+			defer zipped.Close()
+			payload = zipped
+		}
+		body, err := io.ReadAll(payload)
 		if err != nil {
 			t.Errorf("reading OTLP request: %v", err)
 			return
@@ -49,7 +62,7 @@ func receiver(t *testing.T, tls bool) (*httptest.Server, <-chan request) {
 			t.Errorf("unexpected OTLP request: %s, %s", r.Method, r.Header.Get("Content-Type"))
 		}
 		select {
-		case requests <- request{r.URL.EscapedPath(), body}:
+		case requests <- request{path: r.URL.EscapedPath(), body: body, encoding: r.Header.Get("Content-Encoding")}:
 		default:
 			t.Error("too many OTLP requests")
 		}
@@ -96,6 +109,7 @@ func TestOTLPExport(t *testing.T) {
 		prefix              string
 	}{
 		{"all", true, true, true, ""},
+		{"gzip", true, true, true, ""},
 		{"https", true, true, true, "/tenant"},
 		{"trace", true, false, false, "/tenant"},
 		{"metrics", false, true, false, "/tenant"},
@@ -103,6 +117,11 @@ func TestOTLPExport(t *testing.T) {
 		{"off", false, false, false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.name == "gzip" {
+				for _, signal := range []string{"TRACES", "METRICS", "LOGS"} {
+					t.Setenv("OTEL_EXPORTER_OTLP_"+signal+"_COMPRESSION", "gzip")
+				}
+			}
 			srv, requests := receiver(t, tc.name == "https")
 			t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", srv.URL)
 			if srv.TLS != nil {
@@ -157,6 +176,9 @@ func TestOTLPExport(t *testing.T) {
 			want := map[string]bool{"traces": tc.trace, "metrics": tc.metrics, "logs": tc.log}
 			for len(requests) > 0 {
 				req := <-requests
+				if tc.name == "gzip" && req.encoding != "gzip" {
+					t.Fatalf("%s Content-Encoding = %q, want gzip", req.path, req.encoding)
+				}
 				signal := path.Base(req.path)
 				if !want[signal] || req.path != prefix+"/"+signal {
 					t.Fatalf("unexpected export to %s", req.path)

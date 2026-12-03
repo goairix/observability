@@ -3,6 +3,8 @@ package trace
 
 import (
 	"context"
+	"errors"
+	"sync/atomic"
 
 	"github.com/goairix/observability"
 	"github.com/goairix/observability/internal/otlphttp"
@@ -21,15 +23,53 @@ func New(cfg Config) observability.Signal {
 	return otlphttp.NewSignal(observability.KindTrace, cfg.Enabled, cfg.Endpoint, "/v1/traces", start)
 }
 
+// The SDK reports batch failures to the OTel error handler, including those
+// from in-flight exports. Keep the first failure during shutdown for its caller.
+type shutdownExporter struct {
+	sdktrace.SpanExporter
+	draining     atomic.Bool
+	firstFailure chan error
+}
+
+func (e *shutdownExporter) ExportSpans(ctx context.Context, spans []sdktrace.ReadOnlySpan) error {
+	err := e.SpanExporter.ExportSpans(ctx, spans)
+	if err != nil && e.draining.Load() {
+		select {
+		case e.firstFailure <- err:
+		default:
+		}
+	}
+	return err
+}
+
 func start(ctx context.Context, res *resource.Resource, endpoint string) (observability.Providers, func(context.Context) error, error) {
 	opts := []sdktrace.TracerProviderOption{sdktrace.WithResource(res), sdktrace.WithSampler(sdktrace.AlwaysSample())}
-	if endpoint != "" {
-		exp, err := otlptracehttp.New(ctx, otlptracehttp.WithEndpointURL(endpoint))
-		if err != nil {
-			return observability.Providers{}, nil, err
-		}
-		opts = append(opts, sdktrace.WithBatcher(exp))
+	if endpoint == "" {
+		p := sdktrace.NewTracerProvider(opts...)
+		return observability.Providers{TracerProvider: p}, p.Shutdown, nil
 	}
+	exp, err := otlptracehttp.New(ctx, otlptracehttp.WithEndpointURL(endpoint))
+	if err != nil {
+		return observability.Providers{}, nil, err
+	}
+	exporter := &shutdownExporter{SpanExporter: exp, firstFailure: make(chan error, 1)}
+	batch := sdktrace.NewBatchSpanProcessor(exporter)
+	opts = append(opts, sdktrace.WithSpanProcessor(batch))
 	p := sdktrace.NewTracerProvider(opts...)
-	return observability.Providers{TracerProvider: p}, p.Shutdown, nil
+	stop := func(ctx context.Context) error {
+		exporter.draining.Store(true)
+		stopErr := p.Shutdown(ctx)
+		if ctx.Err() != nil {
+			// The provider may skip the processor after cancellation. Interrupt
+			// in-flight exports and signal the worker to exit in that case.
+			stopErr = errors.Join(stopErr, exp.Shutdown(ctx), batch.Shutdown(ctx))
+		}
+		select {
+		case err := <-exporter.firstFailure:
+			return errors.Join(err, stopErr)
+		default:
+			return stopErr
+		}
+	}
+	return observability.Providers{TracerProvider: p}, stop, nil
 }

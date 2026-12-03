@@ -56,9 +56,11 @@ func run() (err error) {
 }
 ```
 
-每个实例可以同时传入 `trace.New(...)`、`metrics.New(...)` 和 `log.New(...)`，每种信号最多一份。三者共用 `service.name`、`service.version` 和 `env`。用 `trace.New(trace.Config{})` 可只在本地追踪。未选的信号提供空操作 provider。实例可以共存，需要全局 provider 的应用自行安装。
+每个实例可以同时传入 `trace.New(...)`、`metrics.New(...)` 和 `log.New(...)`，每种信号最多一份。三者共用 `service.name`、`service.version` 和 `env`。`Service` 仅覆盖非空字段，其余沿用 OTel 默认资源，包括部署通过 `OTEL_SERVICE_NAME` 和 `OTEL_RESOURCE_ATTRIBUTES` 设置的值。用 `trace.New(trace.Config{})` 可只在本地追踪。未选的信号提供空操作 provider。实例可以共存，需要全局 provider 的应用自行安装。
 
 `Enabled: true` 时需要填写 OTLP/HTTP 地址。根地址自动补上对应的 `/v1/traces`、`/v1/metrics` 或 `/v1/logs`，也可直接指定采集路径。对于含查询参数、用户凭据或 SDK 会改写的路径（例如编码斜杠 `%2F`）的地址，初始化会返回错误。HTTPS 验证服务端证书。日志兼容裸 `host:port`，按 HTTP 连接。
+
+追踪组件停机时会等待在途请求并刷新队列。此期间发生的首个导出错误会返回给 `Runtime.Shutdown` 的调用方。停机期限耗尽时会中断导出，尚未送达的 span 可能丢失。
 
 ## HTTP 服务端追踪
 

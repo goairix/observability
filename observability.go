@@ -19,9 +19,24 @@ import (
 	tracenoop "go.opentelemetry.io/otel/trace/noop"
 )
 
-// Service identifies the service in all exported signals.
+// Service identifies the service in all exported signals. Empty fields
+// inherit the corresponding attributes from the default OpenTelemetry resource.
 type Service struct {
 	Name, Version, Environment string
+}
+
+func (s Service) attributes() []attribute.KeyValue {
+	var attrs []attribute.KeyValue
+	if s.Name != "" {
+		attrs = append(attrs, semconv.ServiceName(s.Name))
+	}
+	if s.Version != "" {
+		attrs = append(attrs, semconv.ServiceVersion(s.Version))
+	}
+	if s.Environment != "" {
+		attrs = append(attrs, attribute.String("env", s.Environment))
+	}
+	return attrs
 }
 
 type SignalKind string
@@ -81,10 +96,7 @@ func New(ctx context.Context, service Service, signals ...Signal) (*Runtime, err
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	res, err := resource.Merge(resource.Default(), resource.NewSchemaless(
-		semconv.ServiceName(service.Name), semconv.ServiceVersion(service.Version),
-		attribute.String("env", service.Environment),
-	))
+	res, err := resource.Merge(resource.Default(), resource.NewSchemaless(service.attributes()...))
 	if err != nil {
 		return nil, fmt.Errorf("service resource: %w", err)
 	}
