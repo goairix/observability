@@ -58,6 +58,17 @@ func run() (err error) {
 
 每个实例可以同时传入 `trace.New(...)`、`metrics.New(...)` 和 `log.New(...)`，每种信号最多一份。三者共用 `service.name`、`service.version` 和 `env`。`Service` 仅覆盖非空字段，其余沿用 OTel 默认资源，包括部署通过 `OTEL_SERVICE_NAME` 和 `OTEL_RESOURCE_ATTRIBUTES` 设置的值。用 `trace.New(trace.Config{})` 可只在本地追踪。未选的信号提供空操作 provider。实例可以共存，需要全局 provider 的应用自行安装。
 
+## 追踪采样
+
+`trace.Config.Sampler` 默认为全量采样。设置 `Type: "never"` 时仍生成可传播的 trace ID 和 span ID。按比例采样时，`Ratio` 取值为 0 到 1（含两端），同一 trace ID 的采样决策一致。采样对本地 span 和上报的 span 均生效。
+
+```go
+trace.New(trace.Config{
+    Enabled: true, Endpoint: "http://localhost:4318",
+    Sampler: trace.SamplerConfig{Type: "ratio", Ratio: 0.1},
+})
+```
+
 ## 选择 Collector 协议
 
 每种信号通过自己的 `Config.Protocol` 选择传输协议。配置在创建 Runtime 时生效。例如，只把追踪切到 gRPC，指标和日志仍可沿用各自的配置。

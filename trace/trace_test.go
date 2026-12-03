@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,8 +14,57 @@ import (
 
 	"github.com/goairix/observability"
 	"github.com/goairix/observability/trace"
+	oteltrace "go.opentelemetry.io/otel/trace"
 	"go.uber.org/goleak"
 )
+
+func TestSampling(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		sampler   trace.SamplerConfig
+		low, high bool
+	}{
+		{"default", trace.SamplerConfig{}, true, true},
+		{"always", trace.SamplerConfig{Type: "always"}, true, true},
+		{"never", trace.SamplerConfig{Type: "never"}, false, false},
+		{"zero", trace.SamplerConfig{Type: "ratio", Ratio: 0}, false, false},
+		{"half", trace.SamplerConfig{Type: "ratio", Ratio: .5}, true, false},
+		{"full", trace.SamplerConfig{Type: "ratio", Ratio: 1}, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rt, err := observability.New(t.Context(), observability.Service{}, trace.New(trace.Config{Sampler: tc.sampler}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := rt.Shutdown(t.Context()); err != nil {
+					t.Error(err)
+				}
+			}()
+			tracer := rt.TracerProvider.Tracer("sampling")
+			for id, want := range map[oteltrace.TraceID]bool{{15: 1}: tc.low, {8: 0xff}: tc.high} {
+				parent := oteltrace.NewSpanContext(oteltrace.SpanContextConfig{TraceID: id, SpanID: oteltrace.SpanID{7: 1}})
+				_, span := tracer.Start(oteltrace.ContextWithRemoteSpanContext(t.Context(), parent), "child")
+				sc := span.SpanContext()
+				if !sc.IsValid() || sc.TraceID() != id || sc.IsSampled() != want || span.IsRecording() != want {
+					t.Errorf("trace %s: context=%v recording=%t, want sampled=%t", id, sc, span.IsRecording(), want)
+				}
+				span.End()
+			}
+		})
+	}
+}
+
+func TestInvalidSampling(t *testing.T) {
+	for _, sampler := range []trace.SamplerConfig{
+		{Type: "random"}, {Type: "ratio", Ratio: -.1}, {Type: "ratio", Ratio: 1.1},
+		{Type: "ratio", Ratio: math.NaN()}, {Type: "ratio", Ratio: math.Inf(1)},
+	} {
+		if err := trace.New(trace.Config{Sampler: sampler}).Validate(); err == nil {
+			t.Errorf("invalid sampler %+v passed validation", sampler)
+		}
+	}
+}
 
 func TestCanceledShutdownStopsBatchWorker(t *testing.T) {
 	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())

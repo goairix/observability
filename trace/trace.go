@@ -4,6 +4,8 @@ package trace
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math"
 	"sync/atomic"
 
 	"github.com/goairix/observability"
@@ -18,11 +20,41 @@ type Config struct {
 	Enabled  bool
 	Endpoint string
 	Protocol observability.Protocol
+	Sampler  SamplerConfig
 }
 
-// New selects an always-sampled tracer. Enabled controls network export only.
+// SamplerConfig selects the local sampling decision. The zero value samples every span.
+type SamplerConfig struct {
+	Type  string  // "always" (default), "never", or "ratio".
+	Ratio float64 // Fraction in [0, 1] when Type is "ratio".
+}
+
+func (s SamplerConfig) sampler() (sdktrace.Sampler, error) {
+	switch s.Type {
+	case "", "always":
+		return sdktrace.AlwaysSample(), nil
+	case "never":
+		return sdktrace.NeverSample(), nil
+	case "ratio":
+		if math.IsNaN(s.Ratio) || s.Ratio < 0 || s.Ratio > 1 {
+			return nil, fmt.Errorf("sampler ratio must be between 0 and 1, got %v", s.Ratio)
+		}
+		return sdktrace.TraceIDRatioBased(s.Ratio), nil
+	default:
+		return nil, fmt.Errorf("unknown sampler type %q", s.Type)
+	}
+}
+
+// New selects a locally sampled tracer. Enabled controls network export only.
 func New(cfg Config) observability.Signal {
-	return otlp.NewSignal(observability.KindTrace, cfg.Enabled, cfg.Protocol, cfg.Endpoint, "/v1/traces", cfg.start)
+	sampler, err := cfg.Sampler.sampler()
+	if err != nil {
+		return otlp.InvalidSignal(observability.KindTrace, err)
+	}
+	return otlp.NewSignal(observability.KindTrace, cfg.Enabled, cfg.Protocol, cfg.Endpoint, "/v1/traces",
+		func(ctx context.Context, res *resource.Resource, endpoint string) (observability.Providers, func(context.Context) error, error) {
+			return cfg.start(ctx, res, endpoint, sampler)
+		})
 }
 
 // The SDK reports batch failures to the OTel error handler, including those
@@ -44,8 +76,8 @@ func (e *shutdownExporter) ExportSpans(ctx context.Context, spans []sdktrace.Rea
 	return err
 }
 
-func (cfg Config) start(ctx context.Context, res *resource.Resource, endpoint string) (observability.Providers, func(context.Context) error, error) {
-	opts := []sdktrace.TracerProviderOption{sdktrace.WithResource(res), sdktrace.WithSampler(sdktrace.AlwaysSample())}
+func (cfg Config) start(ctx context.Context, res *resource.Resource, endpoint string, sampler sdktrace.Sampler) (observability.Providers, func(context.Context) error, error) {
+	opts := []sdktrace.TracerProviderOption{sdktrace.WithResource(res), sdktrace.WithSampler(sampler)}
 	if endpoint == "" {
 		p := sdktrace.NewTracerProvider(opts...)
 		return observability.Providers{TracerProvider: p}, p.Shutdown, nil

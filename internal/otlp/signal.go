@@ -16,6 +16,11 @@ type signal struct {
 	start    startFunc
 }
 
+// InvalidSignal reports a signal-specific configuration error during runtime validation.
+func InvalidSignal(kind observability.SignalKind, err error) observability.Signal {
+	return signal{kind: kind, err: err}
+}
+
 // NewSignal validates and stores the URL once. An empty URL passed to start
 // means that the caller explicitly disabled export.
 func NewSignal(kind observability.SignalKind, enabled bool, protocol observability.Protocol, raw, path string, start startFunc) observability.Signal {
