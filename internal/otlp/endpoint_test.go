@@ -1,6 +1,10 @@
-package otlphttp
+package otlp
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/goairix/observability"
+)
 
 func TestEndpoint(t *testing.T) {
 	for _, tc := range []struct {
@@ -29,9 +33,29 @@ func TestEndpoint(t *testing.T) {
 		{"https://collector/v1/logs?token=secret", "/v1/logs", true, ""},
 	} {
 		t.Run(tc.raw, func(t *testing.T) {
-			got, err := Endpoint(tc.raw, tc.path, tc.bare)
+			got, err := Endpoint(tc.raw, tc.path, tc.bare, "")
 			if got != tc.want || (err == nil) != (tc.want != "") {
 				t.Errorf("Endpoint = %q, %v; want %q", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestGRPCEndpoint(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{"collector:4317", "https://collector:4317"},
+		{"[::1]:4317", "https://[::1]:4317"},
+		{"http://collector:14317/", "http://collector:14317"},
+		{"http://collector", "http://collector:80"},
+		{"https://[::1]", "https://[::1]:443"},
+		{"", ""}, {"collector", ""}, {"grpc://collector:4317", ""},
+		{"http://collector/v1/traces", ""}, {"https://collector/%2F", ""},
+		{"http://collector?token=test", ""}, {"https://user@collector", ""},
+	} {
+		t.Run(tc.raw, func(t *testing.T) {
+			got, err := Endpoint(tc.raw, "/v1/traces", false, observability.ProtocolGRPC)
+			if got != tc.want || (err == nil) != (tc.want != "") {
+				t.Fatalf("Endpoint = %q, %v; want %q", got, err, tc.want)
 			}
 		})
 	}

@@ -1,4 +1,4 @@
-// Package trace provides local tracing with optional batched OTLP/HTTP export.
+// Package trace provides local tracing with optional batched OTLP export.
 package trace
 
 import (
@@ -7,7 +7,8 @@ import (
 	"sync/atomic"
 
 	"github.com/goairix/observability"
-	"github.com/goairix/observability/internal/otlphttp"
+	"github.com/goairix/observability/internal/otlp"
+	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -16,11 +17,12 @@ import (
 type Config struct {
 	Enabled  bool
 	Endpoint string
+	Protocol observability.Protocol
 }
 
 // New selects an always-sampled tracer. Enabled controls network export only.
 func New(cfg Config) observability.Signal {
-	return otlphttp.NewSignal(observability.KindTrace, cfg.Enabled, cfg.Endpoint, "/v1/traces", start)
+	return otlp.NewSignal(observability.KindTrace, cfg.Enabled, cfg.Protocol, cfg.Endpoint, "/v1/traces", cfg.start)
 }
 
 // The SDK reports batch failures to the OTel error handler, including those
@@ -42,13 +44,13 @@ func (e *shutdownExporter) ExportSpans(ctx context.Context, spans []sdktrace.Rea
 	return err
 }
 
-func start(ctx context.Context, res *resource.Resource, endpoint string) (observability.Providers, func(context.Context) error, error) {
+func (cfg Config) start(ctx context.Context, res *resource.Resource, endpoint string) (observability.Providers, func(context.Context) error, error) {
 	opts := []sdktrace.TracerProviderOption{sdktrace.WithResource(res), sdktrace.WithSampler(sdktrace.AlwaysSample())}
 	if endpoint == "" {
 		p := sdktrace.NewTracerProvider(opts...)
 		return observability.Providers{TracerProvider: p}, p.Shutdown, nil
 	}
-	exp, err := otlptracehttp.New(ctx, otlptracehttp.WithEndpointURL(endpoint))
+	exp, err := cfg.newExporter(ctx, endpoint)
 	if err != nil {
 		return observability.Providers{}, nil, err
 	}
@@ -72,4 +74,11 @@ func start(ctx context.Context, res *resource.Resource, endpoint string) (observ
 		}
 	}
 	return observability.Providers{TracerProvider: p}, stop, nil
+}
+
+func (cfg Config) newExporter(ctx context.Context, endpoint string) (sdktrace.SpanExporter, error) {
+	if cfg.Protocol == observability.ProtocolGRPC {
+		return otlptracegrpc.New(ctx, otlptracegrpc.WithEndpointURL(endpoint))
+	}
+	return otlptracehttp.New(ctx, otlptracehttp.WithEndpointURL(endpoint))
 }

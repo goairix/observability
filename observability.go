@@ -41,6 +41,14 @@ func (s Service) attributes() []attribute.KeyValue {
 
 type SignalKind string
 
+// Protocol selects a signal's OTLP transport. The zero value uses HTTP/protobuf.
+type Protocol string
+
+const (
+	ProtocolHTTPProtobuf Protocol = "http/protobuf"
+	ProtocolGRPC         Protocol = "grpc"
+)
+
 const (
 	KindTrace   SignalKind = "trace"
 	KindMetrics SignalKind = "metrics"

@@ -58,7 +58,24 @@ func run() (err error) {
 
 每个实例可以同时传入 `trace.New(...)`、`metrics.New(...)` 和 `log.New(...)`，每种信号最多一份。三者共用 `service.name`、`service.version` 和 `env`。`Service` 仅覆盖非空字段，其余沿用 OTel 默认资源，包括部署通过 `OTEL_SERVICE_NAME` 和 `OTEL_RESOURCE_ATTRIBUTES` 设置的值。用 `trace.New(trace.Config{})` 可只在本地追踪。未选的信号提供空操作 provider。实例可以共存，需要全局 provider 的应用自行安装。
 
-`Enabled: true` 时需要填写 OTLP/HTTP 地址。根地址自动补上对应的 `/v1/traces`、`/v1/metrics` 或 `/v1/logs`，也可直接指定采集路径。对于含查询参数、用户凭据或 SDK 会改写的路径（例如编码斜杠 `%2F`）的地址，初始化会返回错误。HTTPS 验证服务端证书。日志兼容裸 `host:port`，按 HTTP 连接。
+## 选择 Collector 协议
+
+每种信号通过自己的 `Config.Protocol` 选择传输协议。配置在创建 Runtime 时生效。例如，只把追踪切到 gRPC，指标和日志仍可沿用各自的配置。
+
+```go
+trace.New(trace.Config{
+    Enabled:  true,
+    Protocol: observability.ProtocolGRPC,
+    Endpoint: "https://collector:4317",
+})
+```
+
+| Protocol 配置值 | Endpoint 示例 | 地址规则 |
+| --- | --- | --- |
+| 空值或 `http/protobuf` | `http://collector:4318` | 根地址自动补上 `/v1/traces`、`/v1/metrics` 或 `/v1/logs`，也支持自定义路径。日志兼容裸 `host:port`，按明文 HTTP 连接。 |
+| `grpc` | `https://collector:4317` | 填写 Collector 地址，RPC 方法由 SDK 选择。裸 `host:port` 默认使用 TLS；本地明文接收端可写 `http://localhost:4317`。 |
+
+开启上报时必须填写地址。两种协议使用 `https://` 时都会校验证书。初始化会拒绝未知协议、带凭据或查询参数的地址，以及带自定义路径的 gRPC 地址。
 
 追踪组件停机时会等待在途请求并刷新队列。此期间发生的首个导出错误会返回给 `Runtime.Shutdown` 的调用方。停机期限耗尽时会中断导出，尚未送达的 span 可能丢失。
 

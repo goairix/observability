@@ -86,6 +86,16 @@ func bounded(t *testing.T) context.Context {
 	return ctx
 }
 
+func trustTestCertificate(t *testing.T, srv *httptest.Server) {
+	t.Helper()
+	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+	ca := filepath.Join(t.TempDir(), "collector.pem")
+	if err := os.WriteFile(ca, cert, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OTEL_EXPORTER_OTLP_CERTIFICATE", ca)
+}
+
 func only[T any](t *testing.T, items []T) T {
 	t.Helper()
 	if len(items) != 1 {
@@ -125,12 +135,7 @@ func TestOTLPExport(t *testing.T) {
 			srv, requests := receiver(t, tc.name == "https")
 			t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", srv.URL)
 			if srv.TLS != nil {
-				cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
-				ca := filepath.Join(t.TempDir(), "collector.pem")
-				if err := os.WriteFile(ca, cert, 0600); err != nil {
-					t.Fatal(err)
-				}
-				t.Setenv("OTEL_EXPORTER_OTLP_CERTIFICATE", ca)
+				trustTestCertificate(t, srv)
 			}
 			endpoint := func(signal string) string {
 				if tc.prefix != "" {

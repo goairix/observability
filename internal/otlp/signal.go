@@ -1,4 +1,4 @@
-package otlphttp
+package otlp
 
 import (
 	"context"
@@ -18,10 +18,10 @@ type signal struct {
 
 // NewSignal validates and stores the URL once. An empty URL passed to start
 // means that the caller explicitly disabled export.
-func NewSignal(kind observability.SignalKind, enabled bool, raw, path string, start startFunc) observability.Signal {
+func NewSignal(kind observability.SignalKind, enabled bool, protocol observability.Protocol, raw, path string, start startFunc) observability.Signal {
 	s := signal{kind: kind, start: start}
 	if enabled {
-		s.endpoint, s.err = Endpoint(raw, path, kind == observability.KindLog)
+		s.endpoint, s.err = Endpoint(raw, path, kind == observability.KindLog, protocol)
 	}
 	return s
 }
