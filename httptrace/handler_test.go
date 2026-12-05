@@ -28,6 +28,13 @@ func (p *countingMeterProvider) Meter(name string, opts ...metric.MeterOption) m
 	return p.MeterProvider.Meter(name, opts...)
 }
 
+func shutdownTracerProvider(t *testing.T, tp *sdktrace.TracerProvider) {
+	t.Helper()
+	if err := tp.Shutdown(t.Context()); err != nil {
+		t.Errorf("shutting down tracer provider: %v", err)
+	}
+}
+
 func TestTracingDoesNotRegisterHTTPMetricsByDefault(t *testing.T) {
 	previous := otel.GetMeterProvider()
 	t.Cleanup(func() { otel.SetMeterProvider(previous) })
@@ -61,7 +68,7 @@ func TestServeMuxTrace(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := tracetest.NewSpanRecorder()
 			tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec), sdktrace.WithSampler(sdktrace.AlwaysSample()))
-			defer tp.Shutdown(t.Context())
+			defer shutdownTracerProvider(t, tp)
 			mux := http.NewServeMux()
 			mux.HandleFunc("GET /orders/{id}", func(w http.ResponseWriter, r *http.Request) {
 				if got := baggage.FromContext(r.Context()).Member("tenant").Value(); got != "demo" {
@@ -127,7 +134,7 @@ func TestLegacyHeaderNames(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := tracetest.NewSpanRecorder()
 			tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
-			defer tp.Shutdown(t.Context())
+			defer shutdownTracerProvider(t, tp)
 			handler := httptrace.NewHandler(http.NotFoundHandler(), tp, httptrace.WithLegacyHeaderNames(tc.traceHeader, tc.spanHeader))
 			r := httptest.NewRequest("GET", "/", nil)
 			r.Header.Set("traceparent", "00-"+w3cID+"-"+w3cSpan+"-01")

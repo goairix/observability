@@ -24,7 +24,6 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	otellog "go.opentelemetry.io/otel/log"
-	"go.opentelemetry.io/otel/log/global"
 	collectlog "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	collectmetric "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
 	collecttrace "go.opentelemetry.io/proto/otlp/collector/trace/v1"
@@ -50,7 +49,11 @@ func receiver(t *testing.T, tls bool) (*httptest.Server, <-chan request) {
 				http.Error(w, "invalid gzip", http.StatusBadRequest)
 				return
 			}
-			defer zipped.Close()
+			defer func() {
+				if err := zipped.Close(); err != nil {
+					t.Errorf("closing gzip payload: %v", err)
+				}
+			}()
 			payload = zipped
 		}
 		body, err := io.ReadAll(payload)
@@ -112,7 +115,7 @@ func decode(t *testing.T, body []byte, msg proto.Message) {
 }
 
 func TestOTLPExport(t *testing.T) {
-	tp, mp, lp := otel.GetTracerProvider(), otel.GetMeterProvider(), global.GetLoggerProvider()
+	tp, mp, lp := otel.GetTracerProvider(), otel.GetMeterProvider(), otel.GetLoggerProvider()
 	for _, tc := range []struct {
 		name                string
 		trace, metrics, log bool
@@ -234,7 +237,7 @@ func TestOTLPExport(t *testing.T) {
 			}
 		})
 	}
-	if otel.GetTracerProvider() != tp || otel.GetMeterProvider() != mp || global.GetLoggerProvider() != lp {
+	if otel.GetTracerProvider() != tp || otel.GetMeterProvider() != mp || otel.GetLoggerProvider() != lp {
 		t.Error("global providers changed")
 	}
 }

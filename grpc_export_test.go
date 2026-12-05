@@ -2,6 +2,7 @@ package observability_test
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http/httptest"
 	"strings"
@@ -47,8 +48,8 @@ func grpcReceiver(t *testing.T, tls bool) (string, <-chan any) {
 
 func startGRPCServer(t *testing.T, server *grpc.Server, tls bool) string {
 	t.Helper()
-	t.Cleanup(server.Stop)
 	if tls {
+		t.Cleanup(server.Stop)
 		srv := httptest.NewUnstartedServer(server)
 		srv.EnableHTTP2 = true
 		srv.StartTLS()
@@ -60,7 +61,14 @@ func startGRPCServer(t *testing.T, server *grpc.Server, tls bool) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	go server.Serve(lis)
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- server.Serve(lis) }()
+	t.Cleanup(func() {
+		server.Stop()
+		if err := <-serveErr; err != nil && !errors.Is(err, grpc.ErrServerStopped) {
+			t.Errorf("serving gRPC requests: %v", err)
+		}
+	})
 	return "http://" + lis.Addr().String()
 }
 
