@@ -7,6 +7,7 @@
 | `trace` | 创建本地 span，按需批量导出。关闭上报时仍生成可关联的 trace ID。 |
 | `metrics` | 周期导出指标，通过 `Interval` 指定上报间隔。 |
 | `log` | 批量导出 OTel 日志。用包含 span 的 context 调用 `Emit` 可关联追踪。 |
+| `otelzap` | 用 `New(localCore, scope, provider, opts...)` 将 Zap 日志同时写入本地和 OTel。传入 nil provider 时仅写入本地。用 `AppendTraceFields` 将日志与当前 span 关联。 |
 | `httptrace` | 为标准 `net/http` handler 添加追踪。 |
 
 ## 只上报指标
